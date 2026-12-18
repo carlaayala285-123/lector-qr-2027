@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>Mi Aula Inteligente · Lector QR</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fffaf1;color:#403b59;font:16px/1.5 "Trebuchet MS",Arial,sans-serif}main{max-width:660px;margin:auto;padding:18px 14px 32px}header{background:linear-gradient(120deg,#efe4ff,#ffe6ed);border:1px solid #e7d7f3;border-radius:23px;padding:20px;display:flex;gap:12px;justify-content:space-between;align-items:center}h1{font-size:28px;line-height:1.15;margin:3px 0 0}small{font-weight:bold;color:#7051a6;letter-spacing:1px}header span{font-size:44px}section{background:white;border:1px solid #e9e0ef;border-radius:20px;padding:16px;margin-top:14px;box-shadow:0 3px 0 #e9dfed}button{font:inherit;font-weight:bold;color:#fff;background:#27805a;border:0;border-radius:12px;padding:13px 15px;cursor:pointer;min-height:46px}button:disabled{opacity:.45;cursor:not-allowed}button+button{background:#7051a6}#camera{min-height:80px;width:100%;overflow:hidden;border-radius:12px;margin:12px 0;background:#f2eef7}#camera video{width:100%!important;max-height:55vh;object-fit:cover}#status{padding:14px;border:1px solid #dbd1e6;border-radius:14px;background:#f4edff;font-weight:bold;overflow-wrap:anywhere}#status.ok{background:#daf2e4;color:#205c43;border-color:#c2e1cd}#status.warn{background:#fff0cb;color:#774b16;border-color:#f0d6a6}#status.err{background:#ffe5ef;color:#9a3454;border-color:#edc3d2}.count{display:flex;justify-content:space-between;align-items:center;padding:9px 0}.count strong{font-size:27px;color:#27805a}label{font-weight:bold}.muted{color:#655d72;font-size:14px}button:focus-visible{outline:3px solid #aa87e8;outline-offset:3px}[hidden]{display:none!important}
+</style>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" referrerpolicy="no-referrer"></script>
+</head>
+<body><main><header><div><small>MI AULA INTELIGENTE · 2027</small><h1>Lector continuo QR</h1></div><span aria-hidden="true">🌈</span></header>
+<section><div id="status" role="status" aria-live="polite">Conectando con el registro privado…</div><div class="count"><span>Asistencias nuevas en esta sesión</span><strong id="count">0</strong></div><button id="start" disabled>📷 Activar cámara</button> <button id="stop" hidden>Detener</button><div id="camera" hidden></div><p class="muted">Enfoca cada carnet. Espera la confirmación verde antes del siguiente niño. No cierres el panel privado de Asistencia.</p><button id="retry" hidden>Reintentar registro</button></section>
+</main>
+<script>
+(function(){
+'use strict';
+const f=new URLSearchParams(location.hash.slice(1)),origin=f.get('origen'),nonce=f.get('sesion');
+const status=document.getElementById('status'),start=document.getElementById('start'),stop=document.getElementById('stop'),retry=document.getElementById('retry'),camera=document.getElementById('camera');
+let parentWindow=window.opener,connected=false,scanner=null,starting=false,running=false,pending=null,lastSeen={},count=0,timeout=null,audio=null;
+function show(t,cl=''){status.textContent=t;status.className=cl}
+function post(m){if(!parentWindow||parentWindow.closed)throw Error('El panel privado está cerrado. Regresa a la aplicación y vuelve a abrir el lector.');parentWindow.postMessage(Object.assign({sesion:nonce},m),origin)}
+function validParent(){try{const u=new URL(origin);return u.protocol==='https:'&&(u.hostname==='script.google.com'||u.hostname.endsWith('.googleusercontent.com'))&&u.origin===origin&&/^[a-f0-9]{32}$/.test(nonce||'')}catch(e){return false}}
+function code(value){try{let u=new URL(value),t=u.searchParams.get('q');return u.protocol==='https:'&&u.hostname==='script.google.com'&&/^[a-f0-9-]{36}$/i.test(t||'')?t:''}catch(e){return ''}}
+function id(){const a=new Uint8Array(16);crypto.getRandomValues(a);return Array.from(a,x=>x.toString(16).padStart(2,'0')).join('')}
+function beep(){try{if(navigator.vibrate)navigator.vibrate(120);if(!audio)return;const osc=audio.createOscillator(),gain=audio.createGain();osc.frequency.value=880;gain.gain.setValueAtTime(.1,audio.currentTime);gain.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.18);osc.connect(gain);gain.connect(audio.destination);osc.start();osc.stop(audio.currentTime+.19)}catch(e){}}
+function request(){if(!pending)return;retry.hidden=true;show('Guardando asistencia…','warn');clearTimeout(timeout);try{post({tipo:'ASI_QR',id:pending.id,token:pending.token});timeout=setTimeout(()=>{show('Aún no se confirmó el registro. Mantén abierto el panel original y reintenta. No se contará como presente hasta recibir confirmación.','warn');retry.hidden=false},16000)}catch(e){show(e.message,'err');retry.hidden=false}}
+function scan(value){if(pending||!connected)return;const token=code(value);if(!token)return;if(lastSeen[token]&&Date.now()-lastSeen[token]<8000)return;pending={id:id(),token};request()}
+retry.onclick=request;
+window.addEventListener('message',e=>{
+ if(e.origin!==origin||e.source!==parentWindow||!e.data||e.data.sesion!==nonce)return;
+ const m=e.data;
+ if(m.tipo==='ASI_LISTO'){connected=true;start.disabled=running||starting;show('Lector conectado. Activa la cámara.','ok');return}
+ if(m.tipo!=='ASI_RESULTADO'||!pending||m.id!==pending.id)return;
+ clearTimeout(timeout);retry.hidden=true;const t=pending.token;pending=null;
+ if(m.ok){lastSeen[t]=Date.now();if(m.nuevo){count++;document.getElementById('count').textContent=count;show('✓ Presente · asistencia guardada','ok');beep()}else show('Ya tiene asistencia registrada hoy.','warn')}
+ else{lastSeen[t]=Date.now();show(m.error||'No se pudo registrar. Acerca el carnet nuevamente.','err')}
+});
+start.onclick=async()=>{
+ if(!connected||running||starting)return;starting=true;start.disabled=true;camera.hidden=false;
+ try{
+  if(!window.Html5Qrcode)throw Error('No cargó la biblioteca del lector. Comprueba tu conexión a internet.');
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw Error('El navegador no permite usar la cámara. Abre la página HTTPS en Safari o Chrome.');
+  try{audio=new (window.AudioContext||window.webkitAudioContext)();await audio.resume()}catch(e){}
+  scanner=new Html5Qrcode('camera',{formatsToSupport:[Html5QrcodeSupportedFormats.QR_CODE],verbose:false});
+  await scanner.start({facingMode:'environment'},{fps:8,qrbox:{width:220,height:220}},scan,()=>{});
+  running=true;stop.hidden=false;show('Cámara activa. Acerca el primer carnet.','ok')
+ }catch(e){camera.hidden=true;start.disabled=false;show('No se pudo activar la cámara. Permite el acceso en los ajustes del navegador y vuelve a intentarlo. '+(e.message||String(e)),'err')}
+ finally{starting=false}
+};
+stop.onclick=async()=>{if(!scanner||!running)return;try{await scanner.stop();scanner.clear()}catch(e){}running=false;stop.hidden=true;camera.hidden=true;start.disabled=!connected;show('Cámara detenida. Puedes volver a activarla.','warn')};
+if(!validParent()||!parentWindow){show('Abre este lector desde el botón Escanear QR de tu aplicación privada.','err');return}
+try{post({tipo:'ASI_HOLA'});setTimeout(()=>{if(!connected)show('No se pudo conectar. Regresa al panel privado y abre nuevamente el lector.','warn')},12000)}catch(e){show(e.message,'err')}
+})();
+</script>
+</body></html>
